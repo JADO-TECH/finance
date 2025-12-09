@@ -1,6 +1,51 @@
-import React, { useState } from 'react';
-import { Mail, Lock, User, TrendingUp } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { Mail, Lock, User, TrendingUp, Loader2 } from 'lucide-react';
+
+// Supabase client setup
+import { createClient } from '@supabase/supabase-js';
+
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+const supabaseKey = import.meta.env.VITE_SUPABASE_KEY;
+export const supabase = createClient(supabaseUrl, supabaseKey);
+
+// Auth functions
+async function signUp(fullName, email, password) {
+  // 1. Create auth user
+  const { data: authData, error: authError } = await supabase.auth.signUp({
+    email,
+    password,
+  });
+
+  if (authError) return { error: authError };
+
+  const user = authData.user;
+
+  // 2. Create profile record
+  const { error: profileError } = await supabase
+    .from("profiles")
+    .insert({
+      new_user_id: user.id,
+      fullnames: fullName,
+      email: email,
+    });
+
+  if (profileError) return { error: profileError };
+
+  return { data: user };
+}
+
+async function login(email, password) {
+  const { data, error } = await supabase.auth.signInWithPassword({
+    email,
+    password,
+  });
+  return { data, error };
+}
+
+async function logout() {
+  await supabase.auth.signOut();
+}
 
 const FinanceAuthSystem = () => {
   const navigate = useNavigate();
@@ -10,11 +55,28 @@ const FinanceAuthSystem = () => {
     email: '',
     password: ''
   });
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [users, setUsers] = useState([
-    { email: 'dushimiyimanajde@gmail.com', password: '••••••••••', fullName: 'Demo User' }
-  ]);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  // Check for existing session on mount and navigate if authenticated
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (session?.user) {
+        navigate('/dashboard', { replace: true });
+      }
+    });
+
+    // Listen for auth changes
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.user) {
+        navigate('/dashboard', { replace: true });
+      }
+    });
+
+    return () => subscription.unsubscribe();
+  }, [navigate]);
 
   const handleInputChange = (e) => {
     setFormData({
@@ -24,52 +86,72 @@ const FinanceAuthSystem = () => {
     setError('');
   };
 
-  const handleSignIn = () => {
-    const user = users.find(u => u.email === formData.email && u.password === formData.password);
+  const handleSignIn = async () => {
+    setLoading(true);
+    setError('');
+
+    const { data, error: loginError } = await login(formData.email, formData.password);
     
-    if (user) {
-      setIsAuthenticated(true);
-      setError('');
-      navigate('/dashboard');
+    setLoading(false);
+
+    if (loginError) {
+      setError(loginError.message || 'Invalid email or password');
     } else {
-      setError('Invalid email or password');
+      // Navigation will be handled by useEffect when auth state changes
+      setFormData({ fullName: '', email: '', password: '' });
     }
   };
 
-  const handleCreateAccount = () => {
+  const handleCreateAccount = async () => {
+    if (!formData.fullName.trim()) {
+      setError('Please enter your full name');
+      return;
+    }
+
     if (formData.password.length < 8) {
       setError('Password must be at least 8 characters long');
       return;
     }
 
-    if (users.some(u => u.email === formData.email)) {
-      setError('Account with this email already exists');
-      return;
-    }
-
-    const newUser = {
-      email: formData.email,
-      password: formData.password,
-      fullName: formData.fullName
-    };
-
-    setUsers([...users, newUser]);
-    setIsAuthenticated(true);
+    setLoading(true);
     setError('');
-    navigate('/dashboard');
+
+    const { data, error: signupError } = await signUp(
+      formData.fullName,
+      formData.email,
+      formData.password
+    );
+
+    setLoading(false);
+
+    if (signupError) {
+      setError(signupError.message || 'Failed to create account');
+    } else {
+      // Navigation will be handled by useEffect when auth state changes
+      setFormData({ fullName: '', email: '', password: '' });
+    }
   };
 
-  const handleGoogleSignIn = () => {
-    alert('Google Sign-In would be integrated with Google OAuth in production');
-  };
+  const handleGoogleSignIn = async () => {
+    setLoading(true);
+    setError('');
 
-  const handleLogout = () => {
-    setIsAuthenticated(false);
-    setFormData({ fullName: '', email: '', password: '' });
+    const { error: googleError } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: `${window.location.origin}/dashboard`
+      }
+    });
+
+    setLoading(false);
+
+    if (googleError) {
+      setError(googleError.message || 'Failed to sign in with Google');
+    }
   };
 
   const handleKeyPress = (e) => {
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' && !loading) {
       if (isSignIn) {
         handleSignIn();
       } else {
@@ -77,30 +159,6 @@ const FinanceAuthSystem = () => {
       }
     }
   };
-
-  if (isAuthenticated) {
-    return (
-      <div className="min-h-screen bg-gradient-to-br from-emerald-50 to-teal-50 flex items-center justify-center p-6">
-        <div className="bg-white rounded-2xl shadow-xl p-8 max-w-md w-full text-center">
-          <div className="w-20 h-20 bg-emerald-100 rounded-2xl flex items-center justify-center mx-auto mb-6">
-            <TrendingUp className="w-10 h-10 text-emerald-600" />
-          </div>
-          <h1 className="text-3xl font-bold text-gray-900 mb-2">Welcome Back!</h1>
-          <p className="text-gray-600 mb-6">You're successfully signed in</p>
-          <div className="bg-emerald-50 rounded-xl p-4 mb-6">
-            <p className="text-sm text-gray-600 mb-1">Signed in as:</p>
-            <p className="font-semibold text-gray-900">{formData.email}</p>
-          </div>
-          <button
-            onClick={handleLogout}
-            className="w-full bg-emerald-600 text-white py-3 rounded-xl font-semibold hover:bg-emerald-700 transition-colors"
-          >
-            Sign Out
-          </button>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-emerald-50 to-teal-50 flex items-center justify-center p-6">
@@ -145,7 +203,8 @@ const FinanceAuthSystem = () => {
                   setIsSignIn(true);
                   setError('');
                 }}
-                className={`flex-1 py-3 rounded-xl font-semibold transition-all ${
+                disabled={loading}
+                className={`flex-1 py-3 rounded-xl font-semibold transition-all disabled:opacity-50 ${
                   isSignIn
                     ? 'bg-emerald-50 text-emerald-700'
                     : 'bg-gray-50 text-gray-600 hover:bg-gray-100'
@@ -158,7 +217,8 @@ const FinanceAuthSystem = () => {
                   setIsSignIn(false);
                   setError('');
                 }}
-                className={`flex-1 py-3 rounded-xl font-semibold transition-all ${
+                disabled={loading}
+                className={`flex-1 py-3 rounded-xl font-semibold transition-all disabled:opacity-50 ${
                   !isSignIn
                     ? 'bg-emerald-50 text-emerald-700'
                     : 'bg-gray-50 text-gray-600 hover:bg-gray-100'
@@ -189,7 +249,8 @@ const FinanceAuthSystem = () => {
                       value={formData.fullName}
                       onChange={handleInputChange}
                       placeholder="John Doe"
-                      className="w-full pl-12 pr-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
+                      disabled={loading}
+                      className="w-full pl-12 pr-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
                     />
                   </div>
                 </div>
@@ -207,8 +268,9 @@ const FinanceAuthSystem = () => {
                     name="email"
                     value={formData.email}
                     onChange={handleInputChange}
-                    placeholder="dushimiyimanajde@gmail.com"
-                    className="w-full pl-12 pr-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
+                    placeholder="your.email@example.com"
+                    disabled={loading}
+                    className="w-full pl-12 pr-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
                   />
                 </div>
               </div>
@@ -226,7 +288,8 @@ const FinanceAuthSystem = () => {
                     value={formData.password}
                     onChange={handleInputChange}
                     placeholder="••••••••••"
-                    className="w-full pl-12 pr-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
+                    disabled={loading}
+                    className="w-full pl-12 pr-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
                   />
                 </div>
                 {!isSignIn && (
@@ -239,9 +302,17 @@ const FinanceAuthSystem = () => {
               {/* Submit Button */}
               <button
                 onClick={isSignIn ? handleSignIn : handleCreateAccount}
-                className="w-full bg-emerald-600 text-white py-3 rounded-xl font-semibold hover:bg-emerald-700 transition-colors mb-4"
+                disabled={loading}
+                className="w-full bg-emerald-600 text-white py-3 rounded-xl font-semibold hover:bg-emerald-700 transition-colors mb-4 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
               >
-                {isSignIn ? 'Sign In' : 'Create Account'}
+                {loading ? (
+                  <>
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                    {isSignIn ? 'Signing in...' : 'Creating account...'}
+                  </>
+                ) : (
+                  <>{isSignIn ? 'Sign In' : 'Create Account'}</>
+                )}
               </button>
 
               {/* Divider */}
@@ -254,7 +325,8 @@ const FinanceAuthSystem = () => {
               {/* Google Sign In */}
               <button
                 onClick={handleGoogleSignIn}
-                className="w-full bg-white border border-gray-200 py-3 rounded-xl font-semibold hover:bg-gray-50 transition-colors flex items-center justify-center gap-2"
+                disabled={loading}
+                className="w-full bg-white border border-gray-200 py-3 rounded-xl font-semibold hover:bg-gray-50 transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <svg className="w-5 h-5" viewBox="0 0 24 24">
                   <path
